@@ -13,7 +13,6 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
-import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
 
 import devPilot.backend.security.GithubOAuth2UserService;
@@ -75,8 +74,12 @@ public class SecurityConfig {
     @Bean
     AuthenticationFailureHandler oauth2FailureHandler(
             @Value("${app.frontend-url}") String frontendUrl) {
-        SimpleUrlAuthenticationFailureHandler handler = new SimpleUrlAuthenticationFailureHandler();
-        handler.setDefaultFailureUrl(frontendUrl + "/login?error=oauth_failed");
-        return handler;
+        return (request, response, exception) -> {
+            // Keep the browser response generic, but log the real cause for local diagnosis.
+            System.err.println("GitHub OAuth2 authentication failed: "
+                    + exception.getClass().getName() + ": " + exception.getMessage());
+            exception.printStackTrace(System.err);
+            response.sendRedirect(frontendUrl + "/login?error=oauth_failed");
+        };
     }
 }
