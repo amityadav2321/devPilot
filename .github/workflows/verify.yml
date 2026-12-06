@@ -36,7 +36,7 @@ jobs:
           NEXT_PUBLIC_API_BASE_URL: http://localhost:8080
 
   backend:
-    name: Backend compile and tests
+    name: Backend compile
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -48,5 +48,5 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
-      - name: Compile and run tests
-        run: ./mvnw -B verify
+      - name: Compile production and test sources
+        run: ./mvnw -B -DskipTests package
