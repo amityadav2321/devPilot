@@ -102,6 +102,14 @@ export function useStreamChat(sessionId: string | null) {
             );
             setStreamText("");
           },
+          onError: (error) => {
+            toast.add({
+              title: "Message failed",
+              description: error.message,
+              type: "error",
+            });
+            setStreamText("");
+          },
         });
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
