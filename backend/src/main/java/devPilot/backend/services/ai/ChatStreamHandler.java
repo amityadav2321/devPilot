@@ -1,4 +1,3 @@
-
 package devPilot.backend.services.ai;
 
 import java.util.List;
@@ -11,6 +10,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import devPilot.backend.dto.ChatMessageResponse;
@@ -80,7 +80,8 @@ public class ChatStreamHandler {
                         }
 
                         log.warn(
-                                "Gemini failed before producing tokens. Switching to Ollama.",
+                                "Gemini failed before producing tokens. Switching to Ollama. Cause: {}",
+                                providerErrorDetails(error),
                                 error);
 
                         selectedCitations.set(ollamaCitations);
@@ -97,8 +98,22 @@ public class ChatStreamHandler {
                     .doOnNext(token -> appendToken(emitter, fullReply, token))
 
                     .doOnError(error -> {
-                        log.error("AI chat stream failed", error);
-                        emitter.completeWithError(error);
+                        String details = providerErrorDetails(error);
+                        log.error("AI chat stream failed: {}", details, error);
+
+                        // Keep failures inside the SSE response. Calling
+                        // completeWithError() dispatches an async servlet error,
+                        // where the JSON @RestControllerAdvice cannot write into
+                        // the already-selected text/event-stream response.
+                        try {
+                            emitter.send(SseEmitter.event()
+                                    .name("ai_error")
+                                    .data(details));
+                        } catch (Exception sendError) {
+                            log.debug("Could not send the SSE error event", sendError);
+                        } finally {
+                            emitter.complete();
+                        }
                     })
 
                     .doOnComplete(() -> completeStream(
@@ -111,10 +126,41 @@ public class ChatStreamHandler {
 
         } catch (Exception ex) {
             log.error("Unable to start chat stream", ex);
-            emitter.completeWithError(ex);
+            try {
+                emitter.send(SseEmitter.event()
+                        .name("ai_error")
+                        .data(providerErrorDetails(ex)));
+            } catch (Exception sendError) {
+                log.debug("Could not send the SSE startup error event", sendError);
+            }
+            emitter.complete();
         }
 
         return emitter;
+    }
+
+    private String providerErrorDetails(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof WebClientResponseException responseException) {
+                String body = responseException.getResponseBodyAsString();
+                if (body != null && !body.isBlank()) {
+                    if (body.length() > 1200) {
+                        body = body.substring(0, 1200) + "...";
+                    }
+                    return "AI provider returned HTTP " + responseException.getStatusCode().value()
+                            + ": " + body;
+                }
+                return "AI provider returned HTTP " + responseException.getStatusCode().value()
+                        + " " + responseException.getStatusText();
+            }
+            current = current.getCause();
+        }
+
+        String message = error.getMessage();
+        return message == null || message.isBlank()
+                ? "The AI providers could not generate a response."
+                : message;
     }
 
     private void appendToken(
@@ -160,7 +206,14 @@ public class ChatStreamHandler {
 
         } catch (Exception ex) {
             log.error("Unable to save assistant response", ex);
-            emitter.completeWithError(ex);
+            try {
+                emitter.send(SseEmitter.event()
+                        .name("ai_error")
+                        .data("The response was generated but could not be saved."));
+            } catch (Exception sendError) {
+                log.debug("Could not send the SSE persistence error event", sendError);
+            }
+            emitter.complete();
         }
     }
 
