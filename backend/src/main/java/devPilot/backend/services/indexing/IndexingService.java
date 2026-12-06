@@ -1,3 +1,4 @@
+
 package devPilot.backend.services.indexing;
 
 import java.time.Instant;
@@ -6,12 +7,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.stereotype.Service;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
 
 import devPilot.backend.entity.IndexStatus;
 import devPilot.backend.entity.Repository;
@@ -30,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 @Slf4j
 public class IndexingService {
+
     private static final int VECTOR_BATCH_SIZE = 32;
     private static final int PROGRESS_EVERY_N_FILES = 5;
 
@@ -39,7 +42,12 @@ public class IndexingService {
     private final CodeFileFilter fileFilter;
     private final CodeChunker codeChunker;
     private final GitHubRateLimiter rateLimiter;
-    private final VectorStore vectorStore;
+
+    @Qualifier("geminiVectorStore")
+    private final VectorStore geminiVectorStore;
+
+    @Qualifier("ollamaVectorStore")
+    private final VectorStore ollamaVectorStore;
 
     @Value("${app.indexing.max-file-bytes:102400}")
     private long maxFileBytes;
@@ -58,11 +66,12 @@ public class IndexingService {
         repo.setChunkCount(0);
         repo.setErrorMessage(null);
         repo.setUpdatedAt(Instant.now());
+
         return repositoryRepository.save(repo);
     }
 
     @Async("indexingExecutor")
-     public void indexAsync(UUID repoId, UUID userId) {
+    public void indexAsync(UUID repoId, UUID userId) {
         try {
             doIndex(repoId, userId);
         } catch (Exception ex) {
@@ -71,82 +80,105 @@ public class IndexingService {
         }
     }
 
-
-      private void doIndex(UUID repoId, UUID userId) {
+    private void doIndex(UUID repoId, UUID userId) {
         Repository repo = repositoryRepository.findById(repoId)
                 .orElseThrow(() -> new NotFoundException("Repository not found"));
-        String token = userService.decryptAccessToken(userService.requiredById(userId));
 
-        deleteExistingVectors(repoId.toString());
+        String token = userService.decryptAccessToken(
+                userService.requiredById(userId));
 
         Map<String, Object> tree = gitHubApiClient.getRepoTree(
                 token, repo.getOwner(), repo.getName(), repo.getDefaultBranch());
+
         List<String> filePaths = listIndexableFiles(tree);
 
-        updateProgress(repoId, filePaths.size(), 0, 0, IndexStatus.INDEXING, null);
+        updateProgress(repoId, filePaths.size(), 0, 0,
+                IndexStatus.INDEXING, null);
 
         List<Document> batch = new ArrayList<>();
         int processed = 0;
         int totalChunks = 0;
 
+
         for (String path : filePaths) {
             try {
                 String content = gitHubApiClient.getFileContent(
                         token, repo.getOwner(), repo.getName(), path);
-                List<Document> chunks = codeChunker.chunkFile(repoId.toString(), path, content);
+
+                List<Document> chunks = codeChunker.chunkFile(
+                        repoId.toString(), path, content);
+
                 batch.addAll(chunks);
                 totalChunks += chunks.size();
-                if (batch.size() >= VECTOR_BATCH_SIZE) {
-                    vectorStore.add(batch);
-                    batch.clear();
-                }
+
             } catch (Exception ex) {
-                log.warn("Skipping file {} in {}: {}", path, repo.getFullName(), ex.getMessage());
+                log.warn("Skipping file {} in {}: {}",
+                        path, repo.getFullName(), ex.getMessage());
+            }
+
+            // Vector-store failures must propagate, not be swallowed.
+            if (batch.size() >= VECTOR_BATCH_SIZE) {
+                saveBatch(batch);
+                batch.clear();
             }
 
             processed++;
-            if (processed % PROGRESS_EVERY_N_FILES == 0 || processed == filePaths.size()) {
-                updateProgress(repoId, filePaths.size(), processed, totalChunks, IndexStatus.INDEXING, null);
+
+            if (processed % PROGRESS_EVERY_N_FILES == 0
+                    || processed == filePaths.size()) {
+                updateProgress(repoId, filePaths.size(), processed,
+                        totalChunks, IndexStatus.INDEXING, null);
             }
+
             rateLimiter.pause();
         }
 
+
         if (!batch.isEmpty()) {
-            vectorStore.add(batch);
+            saveBatch(batch);
         }
 
-        markReady(repoId, filePaths.size(), processed, totalChunks, repo.getFullName());
+        markReady(repoId, filePaths.size(), processed,
+                totalChunks, repo.getFullName());
     }
 
+    private void saveBatch(List<Document> batch) {
+        geminiVectorStore.add(batch);
+        ollamaVectorStore.add(batch);
+    }
 
-       @SuppressWarnings("unchecked")
+    @SuppressWarnings("unchecked")
     private List<String> listIndexableFiles(Map<String, Object> tree) {
         if (tree == null || tree.get("tree") == null) {
             return List.of();
         }
 
-        List<Map<String, Object>> entries = (List<Map<String, Object>>) tree.get("tree");
+        List<Map<String, Object>> entries =
+                (List<Map<String, Object>>) tree.get("tree");
+
         return entries.stream()
                 .filter(entry -> "blob".equals(String.valueOf(entry.get("type"))))
                 .filter(entry -> {
                     String path = String.valueOf(entry.get("path"));
-                    long size = entry.get("size") instanceof Number n ? n.longValue() : 0L;
+                    long size = entry.get("size") instanceof Number n
+                            ? n.longValue() : 0L;
+
                     return fileFilter.isEligible(path, size, maxFileBytes);
                 })
                 .map(entry -> String.valueOf(entry.get("path")))
                 .toList();
     }
 
-     private void deleteExistingVectors(String repoId) {
-        try {
-            var filter = new FilterExpressionBuilder().eq(RagSettings.METADATA_REPO_ID, repoId).build();
-            vectorStore.delete(filter);
-        } catch (Exception ex) {
-            log.warn("Could not delete existing vectors for repo {}: {}", repoId, ex.getMessage());
-        }
-    };
+    private void deleteExistingVectors(String repoId) {
+        var filter = new FilterExpressionBuilder()
+                .eq(RagSettings.METADATA_REPO_ID, repoId)
+                .build();
 
-      @Transactional
+        geminiVectorStore.delete(filter);
+        ollamaVectorStore.delete(filter);
+    }
+
+    @Transactional
     protected void updateProgress(
             UUID repoId,
             int total,
@@ -154,6 +186,7 @@ public class IndexingService {
             int chunks,
             IndexStatus status,
             String error) {
+
         repositoryRepository.findById(repoId).ifPresent(repo -> {
             repo.setFilesTotal(total);
             repo.setFilesProcessed(processed);
@@ -165,8 +198,14 @@ public class IndexingService {
         });
     }
 
-      @Transactional
-    protected void markReady(UUID repoId, int totalFiles, int processedFiles, int totalChunks, String fullName) {
+    @Transactional
+    protected void markReady(
+            UUID repoId,
+            int totalFiles,
+            int processedFiles,
+            int totalChunks,
+            String fullName) {
+
         repositoryRepository.findById(repoId).ifPresent(repo -> {
             repo.setIndexStatus(IndexStatus.READY);
             repo.setFilesTotal(totalFiles);
@@ -177,10 +216,12 @@ public class IndexingService {
             repo.setUpdatedAt(Instant.now());
             repositoryRepository.save(repo);
         });
-        log.info("Indexed {} files ({} chunks) for {}", processedFiles, totalChunks, fullName);
+
+        log.info("Indexed {} files ({} chunks) for {}",
+                processedFiles, totalChunks, fullName);
     }
 
-     @Transactional
+    @Transactional
     protected void markFailed(UUID repoId, String message) {
         repositoryRepository.findById(repoId).ifPresent(repo -> {
             repo.setIndexStatus(IndexStatus.FAILED);
@@ -191,5 +232,4 @@ public class IndexingService {
             repositoryRepository.save(repo);
         });
     }
-
 }
