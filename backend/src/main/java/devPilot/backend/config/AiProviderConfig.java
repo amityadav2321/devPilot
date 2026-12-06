@@ -51,7 +51,7 @@ public class AiProviderConfig {
     @Bean("geminiChatModel")
     public ChatModel geminiChatModel(
             @Value("${GOOGLE_API_KEY}") String apiKey,
-            @Value("${spring.ai.google.genai.chat.model:gemini-2.5-flash}") String model) {
+            @Value("${spring.ai.google.genai.chat.model:gemini-3.5-flash-lite}") String model) {
         Client client = Client.builder().apiKey(apiKey).build();
         return GoogleGenAiChatModel.builder()
                 .genAiClient(client)
