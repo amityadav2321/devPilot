@@ -74,8 +74,8 @@ public class AiProviderConfig {
         return new GoogleGenAiTextEmbeddingModel(connectionDetails, options);
     }
 
-    @Bean("ollamaEmbeddingModel")
-    public EmbeddingModel ollamaEmbeddingModel(
+    @Bean("ollamaFallbackEmbeddingModel")
+    public EmbeddingModel ollamaFallbackEmbeddingModel(
             OllamaApi ollamaApi,
             @Value("${spring.ai.ollama.embedding.model:nomic-embed-text}") String model) {
         OllamaEmbeddingOptions options = OllamaEmbeddingOptions.builder()
@@ -104,7 +104,7 @@ public class AiProviderConfig {
     @Bean("ollamaVectorStore")
     public VectorStore ollamaVectorStore(
             JdbcTemplate jdbcTemplate,
-            @Qualifier("ollamaEmbeddingModel") EmbeddingModel embeddingModel) {
+            @Qualifier("ollamaFallbackEmbeddingModel") EmbeddingModel embeddingModel) {
         return PgVectorStore.builder(jdbcTemplate, embeddingModel)
                 .vectorTableName("ollama_vectors")
                 .dimensions(VECTOR_DIMENSIONS)
