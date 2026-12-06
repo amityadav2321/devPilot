@@ -92,6 +92,10 @@ public class IndexingService {
 
         List<String> filePaths = listIndexableFiles(tree);
 
+        // Remove the previous snapshot before writing the new repository index.
+        // Both provider stores are cleared so retrieval cannot mix old and new chunks.
+        deleteExistingVectors(repoId.toString());
+
         updateProgress(repoId, filePaths.size(), 0, 0,
                 IndexStatus.INDEXING, null);
 
