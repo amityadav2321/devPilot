@@ -24,10 +24,13 @@ import devPilot.backend.services.ai.ChatPromptBuilder;
 import devPilot.backend.services.ai.ChatStreamHandler;
 import devPilot.backend.services.ai.CitationMapper;
 import devPilot.backend.services.ai.CodeContextRetriever;
+import devPilot.backend.services.ai.RetrievedContext;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ChatService {
 
     private final ChatSessionRepository chatSessionRepository;
@@ -120,13 +123,38 @@ public class ChatService {
                         .content(userContent)
                         .build());
 
-        // Retrieve from Gemini embedding index
-        var geminiContext = codeContextRetriever.retrieve(
-                repo.getId(), userContent, false);
+        // Retrieve each provider's context independently. A failure in one
+        // embedding service must not prevent the other chat provider from working.
+        RetrievedContext geminiContext = null;
+        RetrievedContext ollamaContext = null;
 
-        // Retrieve from Ollama embedding index
-        var ollamaContext = codeContextRetriever.retrieve(
-                repo.getId(), userContent, true);
+        try {
+            geminiContext = codeContextRetriever.retrieve(
+                    repo.getId(), userContent, false);
+        } catch (RuntimeException ex) {
+            log.warn("Gemini context retrieval failed; trying Ollama context", ex);
+        }
+
+        try {
+            ollamaContext = codeContextRetriever.retrieve(
+                    repo.getId(), userContent, true);
+        } catch (RuntimeException ex) {
+            log.warn("Ollama context retrieval failed; trying Gemini context", ex);
+        }
+
+        if (geminiContext == null && ollamaContext == null) {
+            throw new BadRequestException(
+                    "Code context is temporarily unavailable from both embedding providers");
+        }
+
+        // If one embedding provider is down, reuse the healthy provider's
+        // retrieved context for either chat model.
+        if (geminiContext == null) {
+            geminiContext = ollamaContext;
+        }
+        if (ollamaContext == null) {
+            ollamaContext = geminiContext;
+        }
 
         // Gemini prompts
         String systemPrompt = chatPromptBuilder.systemPrompt(
