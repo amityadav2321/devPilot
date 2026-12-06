@@ -32,7 +32,7 @@ public class ChatStreamHandler {
 
     public ChatStreamHandler(
             @Qualifier("geminiChatModel") ChatModel geminiChatModel,
-            @Qualifier("ollamaChatModel") ChatModel ollamaChatModel,
+            @Qualifier("ollamaFallbackChatModel") ChatModel ollamaChatModel,
             ChatMessageRepository chatMessageRepository,
             CitationMapper citationMapper) {
 
