@@ -38,8 +38,8 @@ public class AiProviderConfig {
                 .build();
     }
 
-    @Bean("ollamaChatModel")
-    public ChatModel ollamaChatModel(
+    @Bean("ollamaFallbackChatModel")
+    public ChatModel ollamaFallbackChatModel(
             OllamaApi ollamaApi,
             @Value("${spring.ai.ollama.chat.model:llama3.2:3b}") String model) {
         return OllamaChatModel.builder()
