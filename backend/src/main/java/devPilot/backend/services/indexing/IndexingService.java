@@ -147,8 +147,38 @@ public class IndexingService {
     }
 
     private void saveBatch(List<Document> batch) {
-        geminiVectorStore.add(batch);
-        ollamaVectorStore.add(batch);
+        boolean geminiSaved = false;
+        boolean ollamaSaved = false;
+        RuntimeException geminiFailure = null;
+        RuntimeException ollamaFailure = null;
+
+        try {
+            geminiVectorStore.add(batch);
+            geminiSaved = true;
+        } catch (RuntimeException ex) {
+            geminiFailure = ex;
+            log.warn("Gemini vector indexing failed; Ollama remains available", ex);
+        }
+
+        try {
+            ollamaVectorStore.add(batch);
+            ollamaSaved = true;
+        } catch (RuntimeException ex) {
+            ollamaFailure = ex;
+            log.warn("Ollama vector indexing failed; Gemini remains available", ex);
+        }
+
+        if (!geminiSaved && !ollamaSaved) {
+            RuntimeException failure = new IllegalStateException(
+                    "Both Gemini and Ollama vector indexing failed");
+            if (geminiFailure != null) {
+                failure.addSuppressed(geminiFailure);
+            }
+            if (ollamaFailure != null) {
+                failure.addSuppressed(ollamaFailure);
+            }
+            throw failure;
+        }
     }
 
     @SuppressWarnings("unchecked")
