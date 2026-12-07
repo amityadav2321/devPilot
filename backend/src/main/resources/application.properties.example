@@ -16,6 +16,7 @@ spring.security.oauth2.client.registration.github.scope=read:user,repo
 
 # A placeholder keeps Spring AI bootable without Gemini. Requests then fail over to Ollama.
 spring.ai.google.genai.api-key=${GOOGLE_API_KEY:local-gemini-not-configured}
+spring.ai.google.genai.chat.model=${GEMINI_CHAT_MODEL:gemini-3.5-flash-lite}
 # DevPilot supplies its own Gemini beans so it can fall back to Ollama. Disable
 # Spring AI's eager auto-configured beans, which otherwise require Gemini at startup.
 spring.autoconfigure.exclude=org.springframework.ai.model.google.genai.autoconfigure.chat.GoogleGenAiChatAutoConfiguration,org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiEmbeddingConnectionAutoConfiguration,org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiTextEmbeddingAutoConfiguration
