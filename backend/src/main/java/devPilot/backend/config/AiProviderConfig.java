@@ -50,7 +50,7 @@ public class AiProviderConfig {
 
     @Bean("geminiChatModel")
     public ChatModel geminiChatModel(
-            @Value("${GOOGLE_API_KEY}") String apiKey,
+            @Value("${spring.ai.google.genai.api-key}") String apiKey,
             @Value("${spring.ai.google.genai.chat.model:gemini-2.5-flash}") String model) {
         Client client = Client.builder().apiKey(apiKey).build();
         return GoogleGenAiChatModel.builder()
@@ -61,7 +61,7 @@ public class AiProviderConfig {
 
     @Bean("geminiEmbeddingModel")
     public EmbeddingModel geminiEmbeddingModel(
-            @Value("${GOOGLE_API_KEY}") String apiKey,
+            @Value("${spring.ai.google.genai.api-key}") String apiKey,
             @Value("${spring.ai.google.genai.embedding.text.model:gemini-embedding-001}") String model) {
         GoogleGenAiEmbeddingConnectionDetails connectionDetails =
                 GoogleGenAiEmbeddingConnectionDetails.builder().apiKey(apiKey).build();
